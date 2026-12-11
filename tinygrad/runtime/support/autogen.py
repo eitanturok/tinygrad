@@ -119,7 +119,9 @@ def gen(name, files, dll="", args=[], prolog=[], rules=[], epilog=[], recsym=Fal
       return (f"c.CFUNCTYPE[{tname(clang.clang_getResultType(f))}, [" + ', '.join(map(tname, arguments(f))) + "]]")
     match t.kind:
       case clang.CXType_Pointer:
-        return "ctypes.c_void_p" if (p:=clang.clang_getPointeeType(t)).kind==clang.CXType_Void else f"c.POINTER[{tname(p)}]"
+        if (p:=clang.clang_getPointeeType(t)).kind==clang.CXType_Void: return "ctypes.c_void_p"
+        # a CFUNCTYPE is already a function pointer, so a pointer to a function typedef (typedef void F(int); F *f) is the CFUNCTYPE itself
+        return tname(p) if clang.clang_getCanonicalType(p).kind in fps else f"c.POINTER[{tname(p)}]"
       case clang.CXType_ObjCObjectPointer: return tname(clang.clang_getPointeeType(t)) # TODO: this seems wrong
       case clang.CXType_Elaborated: return tname(clang.clang_Type_getNamedType(t), suggested_name)
       case clang.CXType_Typedef if nm(t) == nm(canon:=clang.clang_getCanonicalType(t)): return tname(canon)

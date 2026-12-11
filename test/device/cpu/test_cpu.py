@@ -2,6 +2,7 @@ import unittest, io
 from contextlib import redirect_stdout
 from tinygrad import Tensor, Device
 from tinygrad.helpers import Target
+from tinygrad.renderer.cstyle import TCCRenderer
 from tinygrad.renderer.nir import LVPRenderer
 from tinygrad.renderer.x86 import X86Renderer
 from tinygrad.codegen import to_program
@@ -15,6 +16,7 @@ class TestCPU(unittest.TestCase):
         with self.subTest(arch=arch):
           if ren is X86Renderer: continue # X86 requires avx support
           if ren is LVPRenderer: continue # LVP does not play nice with cross compilation
+          if ren is TCCRenderer: continue # tcc has a fixed target, it can not cross compile
           r = ren(Target(device="CPU", arch=arch))
           p = to_program(ast, r)
           lib = r.compiler.compile(p.src[2].arg)

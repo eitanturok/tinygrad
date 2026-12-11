@@ -17,6 +17,8 @@ bnxt_src = ["https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/
 ggml_common_src = "https://raw.githubusercontent.com/ggml-org/ggml/d4fcfe88a8bcf5c9840be14be6c2fbf1f5b3b2db/src/ggml-common.h"
 cudart_src = "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/linux-x86_64/cuda_cudart-linux-x86_64-12.0.146-archive.tar.xz"
 nvrtc_src = "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/cuda_nvrtc-linux-x86_64-12.0.140-archive.tar.xz"
+libtcc_commit = "e23dabed154a8495f3ac1ff3cc9d04fa1c207893" # also used by the libtcc build recipes
+libtcc_src = f"https://raw.githubusercontent.com/TinyCC/tinycc/{libtcc_commit}/libtcc.h"
 opencl_src = "https://github.com/KhronosGroup/OpenCL-Headers/archive/2e30669d48718fd460f085b4b35b160dad51ce9d.tar.gz"
 comgr_2_src = "https://repo.radeon.com/rocm/apt/6.2/pool/main/c/comgr/comgr_2.8.0.60200-66~24.04_amd64.deb"
 def macossdk(): return system("xcrun --show-sdk-path")
@@ -168,6 +170,8 @@ def __getattr__(nm):
       return load("libclang",
                   lambda: [f"{system('llvm-config-20 --includedir')}/clang-c/{s}.h" for s in ["Index", "CXString", "CXSourceLocation", "CXFile"]],
                   dll=clang_lib, prolog=["from tinygrad.helpers import OSX"], args=lambda: system("llvm-config-20 --cflags").split())
+    case "libtcc":  # on mac the name 'tcc' finds Apple's tcc.framework
+      return load("libtcc", ["{}/libtcc.h"], dll="'libtcc' if OSX else 'tcc'", prolog=["from tinygrad.helpers import OSX"], srcs=libtcc_src)
     case "metal":
       return load("metal", lambda: [f"{macossdk()}/System/Library/Frameworks/Metal.framework/Headers/MTL{s}.h" for s in
                   ["ComputeCommandEncoder", "ComputePipeline", "CommandQueue", "Device", "IndirectCommandBuffer", "Resource", "CommandEncoder"]],

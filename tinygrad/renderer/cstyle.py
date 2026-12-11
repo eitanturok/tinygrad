@@ -329,6 +329,36 @@ class ClangRenderer(CStyleLanguage):
     from tinygrad.runtime.support.compiler_cpu import ClangCompiler
     self.compiler = ClangCompiler(target.arch.split(","))
 
+class TCCRenderer(ClangRenderer):
+  supports_float4 = False
+  # tcc has no __atomic_thread_fence. a barrier is a no-op here because CPUProgram runs every kernel on a single thread (it ignores global/local size)
+  barrier = ""
+  infinity = "(1.0f/0.0f)"
+  nan = "(0.0f/0.0f)"
+  code_for_op = {**ClangRenderer.code_for_op, Ops.SQRT: lambda x,dtype: f"sqrt({x})" if dtype == dtypes.float64 else f"sqrtf({x})",
+                 Ops.TRUNC: lambda x,dtype: f"trunc({x})" if dtype == dtypes.float64 else f"truncf({x})"}
+  libm_decls = {(Ops.SQRT, dtypes.float32): "float sqrtf(float);", (Ops.SQRT, dtypes.float64): "double sqrt(double);",
+                (Ops.TRUNC, dtypes.float32): "float truncf(float);", (Ops.TRUNC, dtypes.float64): "double trunc(double);"}
+  string_rewrite = PatternMatcher([
+    (UPat(Ops.BITCAST, name="x"), lambda ctx,x: f"tg_bitcast({ctx.render_type(x)}, ({ctx.render_type(x.src[0])})({ctx[x.src[0]]}))"
+     if x.addrspace != AddrSpace.GLOBAL else None),
+  ]) + ClangRenderer.string_rewrite
+
+  def __init__(self, target:Target):
+    super().__init__(target)
+    from tinygrad.runtime.support.compiler_tcc import TCCCompiler
+    self.compiler = TCCCompiler(target.arch.split(","))
+
+  def render_kernel(self, function_name, kernel, bufs, uops, prefix=None) -> str:
+    # declare the libm functions the kernel calls, an undeclared function is assumed to return int
+    used = {(u.op, u.dtype) for u in uops}
+    libm = [decl for key,decl in self.libm_decls.items() if key in used]
+    prefix = libm + ["#define tg_bitcast(T, v) ({union {typeof(v) f; T t;} u = {v}; u.t;})"] + (prefix or [])
+    return super().render_kernel(function_name, kernel, bufs, uops, prefix)
+
+  def supported_dtypes(self): return super().supported_dtypes() - {dtypes.half, dtypes.bfloat16}  # no __fp16 or __bf16
+
+
 class OpenCLRenderer(CStyleLanguage):
   # language options
   kernel_typedef = "__kernel void"

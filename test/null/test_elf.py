@@ -1,4 +1,4 @@
-import unittest, subprocess, platform
+import unittest, subprocess, platform, struct, ctypes
 from tinygrad.runtime.support.compiler_cpu import ClangCompiler
 from tinygrad.runtime.support.elf import elf_loader
 from tinygrad.runtime.support.c import DLL
@@ -34,6 +34,25 @@ class TestElfLoader(unittest.TestCase):
     obj = subprocess.check_output(('clang',) + args + ('-', '-o', '-'), input=src.encode())
     with self.assertRaisesRegex(RuntimeError, 'powf'): elf_loader(obj)
     elf_loader(obj, link_libs=[DLL('m', 'm')])
+  def test_reloc_symbol_uses_symtab_strtab(self):
+    # hand-built ELF64 where .strtab (symbol names) and .shstrtab (section names) are different sections, as in tcc objects
+    strtab, shstrtab = b'\0sqrtf\0', b'\0.text\0.rela.text\0.symtab\0.strtab\0.shstrtab\0'
+    text = b'\0' * 8
+    symtab = struct.pack('<IBBHQQ', 0, 0, 0, 0, 0, 0) + struct.pack('<IBBHQQ', 1, 0x10, 0, 0, 0, 0) # null sym, undefined global "sqrtf"
+    rela = struct.pack('<QQq', 0, (1 << 32) | 1, 0) # r_offset=0, r_sym=1, r_type=1, addend=0
+    bodies = [b'', text, rela, symtab, strtab, shstrtab]
+    # (sh_name, sh_type, sh_link, sh_info, sh_entsize) for: null, .text, .rela.text, .symtab, .strtab, .shstrtab
+    metas = [(0, 0, 0, 0, 0), (1, 1, 0, 0, 0), (7, 4, 3, 1, 24), (18, 2, 4, 1, 24), (26, 3, 0, 0, 0), (34, 3, 0, 0, 0)]
+    off, shdrs = 64, b''
+    for (name, typ, link, info, entsize), body in zip(metas, bodies):
+      shdrs += struct.pack('<IIQQQQIIQQ', name, typ, 0, 0, off, len(body), link, info, 1, entsize)
+      off += len(body)
+    ehdr = b'\x7fELF' + bytes([2, 1, 1]) + b'\0' * 9 + struct.pack('<HHIQQQIHHHHHH', 1, 62, 1, 0, 0, off, 0, 64, 0, 0, 64, len(bodies), 5)
+    obj = ehdr + b''.join(bodies) + shdrs
+    with self.assertRaisesRegex(RuntimeError, 'sqrtf'): elf_loader(obj)
+    libm = DLL('m', 'm')
+    _, _, relocs = elf_loader(obj, link_libs=[libm])
+    assert relocs[0][1] == ctypes.cast(libm.sqrtf, ctypes.c_void_p).value
 
 if __name__ == '__main__':
   unittest.main()
